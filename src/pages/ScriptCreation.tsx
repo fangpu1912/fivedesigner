@@ -518,7 +518,7 @@ export const ScriptCreation: React.FC = () => {
 
 
   return (
-    <div className="flex h-[calc(100vh-4rem)]">
+    <div className="flex h-full min-h-0">
       {/* 左侧提取内容边栏 */}
       <div className="w-80 border-r bg-muted/20 flex flex-col">
         <div className="p-3 border-b bg-background">

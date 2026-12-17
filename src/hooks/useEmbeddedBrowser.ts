@@ -70,13 +70,16 @@ export function useEmbeddedBrowser() {
     }
   }, [updateWebviewPosition])
 
-  const showWebview = useCallback(async (accountId: string) => {
+  const showWebview = useCallback(async (accountId: string): Promise<boolean> => {
     try {
       await embeddedBrowserService.showWebview(accountId)
       activeAccountIdRef.current = accountId
+      updateWebviewPosition(accountId)
       setTimeout(() => updateWebviewPosition(accountId), 100)
+      return true
     } catch (error) {
       logger.error('显示 Webview 失败:', error)
+      return false
     }
   }, [updateWebviewPosition])
 
@@ -177,6 +180,7 @@ export function useEmbeddedBrowser() {
     evalWebviewJs,
     injectCookies,
     getWebviewUrlAsync: embeddedBrowserService.getWebviewUrlAsync,
+    listActiveWebviews: embeddedBrowserService.listActiveWebviews,
     updateWebviewPosition,
     repositionActiveWebview,
   }

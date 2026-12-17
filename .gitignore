@@ -30,7 +30,6 @@ dist-ssr
 
 # Tauri build output
 src-tauri/target/
-src-tauri/Cargo.lock
 
 # OS files
 Thumbs.db
@@ -50,8 +49,13 @@ Thumbs.db
 *.json.bak
 
 # Workspace data (user projects)
-workspace/
-projects/
+# 注意：必须用根目录锚定，避免误忽略 src/services/workspace、src/components/workspace 等源码目录
+/workspace/
+/projects/
+
+# Python cache
+__pycache__/
+*.pyc
 
 # Secure storage
 *.key

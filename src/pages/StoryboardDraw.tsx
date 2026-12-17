@@ -1992,7 +1992,7 @@ export function StoryboardDraw() {
   const allSelected = currentItems.length > 0 && selectedIds.length === currentItems.length
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] overflow-hidden">
+    <div className="flex h-full min-h-0 overflow-hidden">
       {/* Left Sidebar - Item List */}
       <div className="w-80 border-r flex flex-col bg-background shrink-0">
         {/* Header */}

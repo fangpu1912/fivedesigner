@@ -765,8 +765,7 @@ export function PromptSettings() {
 
         <TabsContent
           value="templates"
-          className="flex-1 flex m-0 p-4 overflow-hidden"
-          style={{ height: 'calc(100vh - 120px)' }}
+          className="flex-1 min-h-0 flex m-0 p-4 overflow-hidden"
         >
           {/* 左侧模板列表 */}
           <div className="w-80 border-r flex flex-col pr-4" style={{ height: '100%' }}>
@@ -807,7 +806,7 @@ export function PromptSettings() {
             </div>
 
             {/* 模板列表 */}
-            <div className="flex-1 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 280px)' }}>
+            <div className="flex-1 min-h-0 overflow-y-auto">
               <div className="space-y-4 pr-2 pb-4">
                 {Object.entries(groupedTemplates).map(([typeLabel, typeTemplates]) => (
                   <div key={typeLabel}>

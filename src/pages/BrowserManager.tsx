@@ -158,6 +158,7 @@ export default function BrowserManager() {
   const videoBlobUrlsRef = useRef<Record<string, string>>({})
   videoBlobUrlsRef.current = videoBlobUrls
   const fetchingRef = useRef<Set<string>>(new Set())
+  const videoListRef = useRef<HTMLDivElement | null>(null)
 
   const browser = useEmbeddedBrowser()
   const media = useMediaExtraction(activeAccountId)
@@ -233,15 +234,27 @@ export default function BrowserManager() {
     }
   }, [])
 
-  // 视频列表变化时自动获取 blob URL（让缩略图直接显示首帧）
+  // 视频卡片进入可视区域时才拉取 blob URL（避免一次性下载全部视频导致页面卡顿）
   useEffect(() => {
     const videos = media.videos
     if (!videos.length) return
-    for (const v of videos) {
-      if (v.noWatermarkUrl && !videoBlobUrlsRef.current[v.noWatermarkUrl]) {
-        fetchVideoBlobUrl(v.noWatermarkUrl)
-      }
-    }
+    const observer = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue
+          const target = entry.target as HTMLElement
+          const url = target.dataset.videoUrl
+          if (url && !videoBlobUrlsRef.current[url]) {
+            fetchVideoBlobUrl(url)
+          }
+          observer.unobserve(target)
+        }
+      },
+      { rootMargin: '120px' }
+    )
+    const root = videoListRef.current || document
+    root.querySelectorAll<HTMLElement>('[data-video-url]').forEach(el => observer.observe(el))
+    return () => observer.disconnect()
   }, [media.videos, fetchVideoBlobUrl])
 
   // 保存账号变化
@@ -270,22 +283,41 @@ export default function BrowserManager() {
     return undefined
   }, [downloadPanelOpen, activeAccountId, browser.updateWebviewPosition])
 
-  // 页面离开时隐藏所有 webview（仅在卸载时执行）
+  // 挂载时：以 Rust 侧真实存在的 webview 为准，校正本地持久化的运行状态
+  // （应用重启后 Rust 侧 webview 已销毁，本地残留状态会导致点击账号无反应）
   useEffect(() => {
-    // 挂载时：如果有持久化的活跃账号，恢复 URL 并自动显示
-    if (activeAccountId && runningAccounts.has(activeAccountId)) {
-      browser.showWebview(activeAccountId)
-      // 恢复上次浏览的 URL 到地址栏
-      const savedUrl = loadAccountUrls()[activeAccountId]
-      if (savedUrl) setUrlInput(savedUrl)
-    }
+    const restore = async () => {
+      let liveIds = new Set<string>()
+      try {
+        const active = await browser.listActiveWebviews()
+        liveIds = new Set(active.filter(v => v.isActive).map(v => v.accountId))
+      } catch {
+        // 查询失败时按无运行中 webview 处理
+      }
 
+      setRunningAccounts(prev => new Set(Array.from(prev).filter(id => liveIds.has(id))))
+
+      const savedActiveId = loadActiveAccount()
+      if (savedActiveId && liveIds.has(savedActiveId)) {
+        setActiveAccountId(savedActiveId)
+        const savedUrl = loadAccountUrls()[savedActiveId]
+        if (savedUrl) setUrlInput(savedUrl)
+        await browser.showWebview(savedActiveId)
+      } else if (savedActiveId) {
+        setActiveAccountId(null)
+      }
+    }
+    void restore()
+  }, [browser.listActiveWebviews, browser.showWebview])
+
+  // 页面卸载时隐藏所有 webview（仅卸载时执行，避免依赖变化时误隐藏当前 webview）
+  useEffect(() => {
     return () => {
       runningAccountsRef.current.forEach(accountId => {
         browser.hideWebview(accountId).catch(() => {})
       })
     }
-  }, [activeAccountId, runningAccounts, browser.showWebview, browser.hideWebview])
+  }, [browser.hideWebview])
 
   // 监听子 Webview URL 变化，同步到地址栏
   useEffect(() => {
@@ -293,23 +325,27 @@ export default function BrowserManager() {
     let pollTimer: ReturnType<typeof setInterval> | null = null
 
     const setup = async () => {
+      let lastSavedUrl = loadAccountUrls()[activeAccountId || ''] || ''
       unlisten = await listen<{ url: string }>('webview-url-changed', (event) => {
         const url = event.payload.url
         if (url) {
-          setUrlInput(url)
-          // 持久化当前账号的最后浏览 URL
-          if (activeAccountId) saveAccountUrl(activeAccountId, url)
+          setUrlInput(prev => (prev === url ? prev : url))
+          // URL 变化时才持久化，避免每次轮询都写 localStorage
+          if (activeAccountId && url !== lastSavedUrl) {
+            lastSavedUrl = url
+            saveAccountUrl(activeAccountId, url)
+          }
         }
       })
 
-      // 每 3 秒轮询子 webview 的 URL（触发 report_url 事件）
+      // 每 4 秒轮询子 webview 的 URL（触发 report_url 事件）
       pollTimer = setInterval(async () => {
-        if (activeAccountId) {
+        if (activeAccountId && document.visibilityState === 'visible') {
           try {
             await invoke('get_webview_url', { accountId: activeAccountId })
           } catch {}
         }
-      }, 3000)
+      }, 4000)
     }
 
     setup()
@@ -325,32 +361,43 @@ export default function BrowserManager() {
     const account = accounts.find(a => a.id === accountId)
     if (!account) return
 
-    if (runningAccounts.has(accountId)) {
-      // 已运行，切换到该账号
+    const focusExisting = async (): Promise<boolean> => {
       if (activeAccountId && activeAccountId !== accountId) {
         await browser.hideWebview(activeAccountId)
       }
-      await browser.showWebview(accountId)
+      const shown = await browser.showWebview(accountId)
+      if (!shown) return false
       setActiveAccountId(accountId)
       // 恢复该账号的最后 URL
       const savedUrl = loadAccountUrls()[accountId]
       setUrlInput(savedUrl || account.url)
-      return
+      return true
+    }
+
+    if (runningAccounts.has(accountId)) {
+      // 已运行，切换到该账号；若 Rust 侧 webview 已不存在则走下面的重建流程
+      if (await focusExisting()) return
+      setRunningAccounts(prev => {
+        const next = new Set(prev)
+        next.delete(accountId)
+        return next
+      })
     }
 
     try {
-      if (activeAccountId) {
+      if (activeAccountId && activeAccountId !== accountId) {
         await browser.hideWebview(activeAccountId)
       }
 
-      await browser.createWebview(accountId, account.url, {
+      const startUrl = loadAccountUrls()[accountId] || account.url
+      await browser.createWebview(accountId, startUrl, {
         proxy: account.proxy,
         cookies: account.cookies,
       })
 
       setRunningAccounts(prev => new Set(prev).add(accountId))
       setActiveAccountId(accountId)
-      setUrlInput(account.url)
+      setUrlInput(startUrl)
 
       toast({ title: '已打开', description: account.name })
     } catch (error) {
@@ -513,7 +560,7 @@ export default function BrowserManager() {
   }, [media, toast])
 
   return (
-    <div className="flex h-[calc(100vh-4rem)]">
+    <div className="flex h-full min-h-0">
       {/* 左栏：账号列表 */}
       <div className="w-60 border-r bg-muted/20 flex flex-col">
         <div className="p-3 border-b bg-background">
@@ -768,7 +815,7 @@ export default function BrowserManager() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto p-2">
+        <div className="flex-1 overflow-auto p-2" ref={videoListRef}>
           {media.activeTab === 'images' ? (
             media.images.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
@@ -836,6 +883,7 @@ export default function BrowserManager() {
                 {media.videos.map(item => (
                   <div
                     key={item.id}
+                    data-video-url={item.noWatermarkUrl || undefined}
                     className="group relative border rounded-lg overflow-hidden bg-muted"
                   >
                     <div

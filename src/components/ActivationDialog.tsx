@@ -16,7 +16,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/hooks/useToast'
-import { activate, getActivationStatus, getRemainingDays, getMachineId } from '@/services/activationService'
+import { activate, getActivationStatus, getRemainingDays, startTrial, TRIAL_DAYS } from '@/services/activationService'
 import type { ActivationStatus } from '@/types'
 
 interface ActivationDialogProps {
@@ -63,6 +63,24 @@ export function ActivationDialog({ open, onOpenChange, onActivated }: Activation
     }
   }
 
+  const handleStartTrial = async () => {
+    setLoading(true)
+    setResult(null)
+    try {
+      const status = await startTrial(TRIAL_DAYS)
+      toast({
+        title: '已开启试用',
+        description: `可试用 ${TRIAL_DAYS} 天，到期后请使用激活码激活`,
+      })
+      onActivated(status)
+      onOpenChange(false)
+    } catch (error) {
+      setResult({ success: false, message: `开启试用失败: ${(error as Error).message}` })
+    } finally {
+      setLoading(false)
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -103,15 +121,14 @@ export function ActivationDialog({ open, onOpenChange, onActivated }: Activation
         </div>
 
         <DialogFooter className="flex-col gap-2 sm:flex-row sm:justify-between">
-          <Button variant="ghost" size="sm" onClick={async () => {
-            const machineId = await getMachineId()
-            onActivated({ 
-              activated: true, 
-              machine_id: machineId,
-              expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
-            })
-          }} className="text-muted-foreground">
-            试用 365 天
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleStartTrial}
+            disabled={loading}
+            className="text-muted-foreground"
+          >
+            试用 {TRIAL_DAYS} 天
           </Button>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>

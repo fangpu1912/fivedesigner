@@ -297,7 +297,7 @@ export function AIChatFloatingButton() {
       className="fixed z-50 bg-background border rounded-2xl shadow-2xl flex flex-col overflow-hidden"
       style={{
         right: Math.min(window.innerWidth - position.x - 60, window.innerWidth - 420),
-        top: Math.min(position.y, window.innerHeight - 600),
+        top: Math.max(0, Math.min(position.y, window.innerHeight - 600)),
         width: 420,
         height: 600,
         maxHeight: '85vh',

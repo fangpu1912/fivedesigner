@@ -2444,6 +2444,28 @@ pub fn run() {
             download_image_to_base64
         ])
         .setup(|app| {
+            // 适配带鱼屏/高缩放比屏幕：将窗口限制在显示器工作区内，避免高度超出屏幕导致底部被裁切
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(Some(monitor)) = window.primary_monitor() {
+                    let scale = monitor.scale_factor();
+                    let work_size = monitor.work_area().size;
+                    let avail_w = work_size.width as f64 / scale;
+                    let avail_h = work_size.height as f64 / scale;
+                    let (cur_w, cur_h) = match window.inner_size() {
+                        Ok(size) => (size.width as f64 / scale, size.height as f64 / scale),
+                        Err(_) => (1400.0, 900.0),
+                    };
+                    // 预留标题栏高度
+                    let max_w = (avail_w - 20.0).max(960.0);
+                    let max_h = (avail_h - 48.0).max(480.0);
+                    if cur_w > max_w || cur_h > max_h {
+                        let target_w = cur_w.min(max_w);
+                        let target_h = cur_h.min(max_h);
+                        let _ = window.set_size(tauri::LogicalSize::new(target_w, target_h));
+                    }
+                    let _ = window.center();
+                }
+            }
             Ok(())
         })
         .run(tauri::generate_context!())

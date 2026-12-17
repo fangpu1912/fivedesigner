@@ -19,6 +19,26 @@ export interface CreateWebviewOptions {
   cookies?: string
 }
 
+export interface ActiveWebviewInfo {
+  accountId: string
+  label: string
+  url: string
+  isActive: boolean
+}
+
+/** 获取 Rust 侧当前真实存在的内嵌 webview 列表（用于校正前端持久化的运行状态） */
+export async function listActiveWebviews(): Promise<ActiveWebviewInfo[]> {
+  const list = await invoke<Array<{ account_id: string; label: string; url: string; is_active: boolean }>>(
+    'list_active_webviews'
+  )
+  return (list || []).map(item => ({
+    accountId: item.account_id,
+    label: item.label,
+    url: item.url,
+    isActive: item.is_active,
+  }))
+}
+
 /** 创建嵌入式 webview（Rust 侧已去重：label 存在则仅置 is_active=true，不重建） */
 export async function createWebview(
   accountId: string,

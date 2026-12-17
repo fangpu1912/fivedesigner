@@ -11,10 +11,13 @@ import { activationDB } from '@/db'
 import type { ActivationStatus } from '@/types'
 
 const ACTIVATION_KEY = 'activation_status'
+const FALLBACK_MACHINE_ID_KEY = 'fallback_machine_id'
 
 /**
  * 获取机器码
  * 通过 Tauri 命令调用 Rust 的 machine-id 库
+ * 若底层获取失败，则生成并持久化一个稳定的备用机器码，
+ * 避免每次启动机器码变化导致已激活状态被误判失效、反复弹出激活框
  */
 export async function getMachineId(): Promise<string> {
   try {
@@ -22,9 +25,39 @@ export async function getMachineId(): Promise<string> {
     return machineId
   } catch (error) {
     console.error('Failed to get machine ID:', error)
-    // Fallback: 使用时间戳 + 随机数作为临时 ID(不推荐,但避免完全无法使用)
-    return `fallback_${Date.now()}_${Math.random().toString(36).slice(2)}`
+    try {
+      let fallback = await secureStorage.get(FALLBACK_MACHINE_ID_KEY)
+      if (!fallback) {
+        fallback = `fallback_${Date.now()}_${Math.random().toString(36).slice(2)}`
+        await secureStorage.set(FALLBACK_MACHINE_ID_KEY, fallback)
+      }
+      return fallback
+    } catch {
+      // 存储不可用时退化为临时 ID，至少避免完全无法使用
+      return `fallback_${Date.now()}_${Math.random().toString(36).slice(2)}`
+    }
   }
+}
+
+/** 试用天数 */
+export const TRIAL_DAYS = 3
+
+/**
+ * 开启试用（写入持久化激活状态，下次启动不再弹出激活框）
+ */
+export async function startTrial(days: number = TRIAL_DAYS): Promise<ActivationStatus> {
+  const machineId = await getMachineId()
+  const now = new Date()
+  const expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000)
+  const status: ActivationStatus = {
+    activated: true,
+    code: 'TRIAL',
+    machine_id: machineId,
+    activated_at: now.toISOString(),
+    expires_at: expiresAt.toISOString(),
+  }
+  await saveActivationStatus(status)
+  return status
 }
 
 /**
@@ -189,8 +222,29 @@ export async function activate(code: string): Promise<{
 export async function checkAndRestoreActivation(): Promise<ActivationStatus | null> {
   const status = await getActivationStatus()
 
-  // 未激活
+  // 未在本地存储中找到激活状态时，尝试从已绑定当前机器且未过期的激活码记录中恢复
   if (!status || !status.activated) {
+    try {
+      const machineId = await getMachineId()
+      const codes = await activationDB.getAll()
+      const bound = codes.find(item => {
+        if (item.used !== 1 || item.machine_id !== machineId || !item.expires_at) return false
+        return new Date(item.expires_at) > new Date()
+      })
+      if (bound) {
+        const restored: ActivationStatus = {
+          activated: true,
+          code: bound.code,
+          machine_id: machineId,
+          activated_at: bound.activated_at,
+          expires_at: bound.expires_at,
+        }
+        await saveActivationStatus(restored)
+        return restored
+      }
+    } catch (error) {
+      console.error('Failed to restore activation from codes:', error)
+    }
     return null
   }
 
